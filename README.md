@@ -55,9 +55,9 @@ implementation here.
 
 ## Bundled simulators
 
-The simulator binaries in `src/main/resources/simulator/` are built from
-perinkpheral-os. `build.properties` records the hashes of their inputs and of each
-binary.
+The simulator binaries in `src/main/resources/simulator/` are built from the latest
+perinkpheral-os release, and CI tests the plugin against that release. `build.properties`
+records the hashes of their inputs and of each binary.
 
 - The provenance hash covers `tools/simulator/Makefile`, `sim.c`, the firmware and SDK
   sources it compiles, their local includes, wasm3, font headers, SDK headers and the
@@ -70,7 +70,13 @@ binary.
   binaries.
 - Firmware commits that do not touch the inputs need no rebuild.
 
-After the inputs change:
+After each release perinkpheral-os starts `.github/workflows/simulators.yml` here with
+the release's tag. It builds Linux on the project's runners and macOS on GitHub's macOS
+runner, records the provenance and, when the inputs changed, commits to `main` and starts
+CI there, which releases the plugin. It can be started by hand; an empty tag takes the
+latest release.
+
+By hand, after the inputs change:
 
 1. Build the three platforms with `tools/simulator/Makefile` in the perinkpheral-os
    checkout and copy the executables into the resource folders.
