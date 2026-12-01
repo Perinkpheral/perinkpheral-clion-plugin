@@ -31,6 +31,7 @@ internal object SimulatorSourceProvenance {
         firmware/components/appstore/manifest_text.c
         firmware/components/appstore/poll_schedule.c
         firmware/components/appstore/poll_round.c
+        firmware/components/appstore/poll_cooldown.c
         firmware/components/appstore/json_tree.c
         firmware/components/appstore/unicode.c
         firmware/components/appstore/text_template.c
