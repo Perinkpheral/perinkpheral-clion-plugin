@@ -1,0 +1,145 @@
+# The simulators the plugin carries, built from a perinkpheral-os release. perinkpheral-os starts
+# this after each of its releases with the release's tag; by hand, an empty tag takes the latest.
+# Linux is built static with zig on the project's runners, macOS universal on GitHub's macOS
+# runner. When the simulator's sources differ from those recorded in build.properties, the new
+# binaries and their record are committed to main and CI is started there, which releases the
+# plugin. Unchanged sources change nothing.
+
+name: Simulators
+
+on:
+  workflow_dispatch:
+    inputs:
+      firmware:
+        description: perinkpheral-os release tag; empty for the latest
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: simulators
+  cancel-in-progress: false
+
+env:
+  ZIG_URL: https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
+  ZIG_SHA256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+
+jobs:
+  release:
+    name: The firmware release
+    runs-on: [self-hosted, perinkpheral]
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANTED: ${{ inputs.firmware }}
+        run: |
+          tag=${WANTED:-$(gh release view --repo Perinkpheral/perinkpheral-os --json tagName -q .tagName)}
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Simulators from perinkpheral-os $tag" >> "$GITHUB_STEP_SUMMARY"
+
+  linux:
+    name: Linux simulators
+    needs: release
+    runs-on: [self-hosted, perinkpheral]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: Perinkpheral/perinkpheral-os
+          ref: ${{ needs.release.outputs.tag }}
+          path: perinkpheral-os
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: zig
+        run: |
+          curl --fail -sSL -o "$RUNNER_TEMP/zig.tar.xz" "$ZIG_URL"
+          echo "$ZIG_SHA256  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/zig"
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP/zig" --strip-components=1
+          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+      - run: make -C perinkpheral-os/tools/simulator linux-x86_64 linux-aarch64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: simulators-linux
+          path: |
+            perinkpheral-os/tools/simulator/build/linux-x86_64/perinkpheral-sim
+            perinkpheral-os/tools/simulator/build/linux-aarch64/perinkpheral-sim
+
+  macos:
+    name: macOS simulator
+    needs: release
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: Perinkpheral/perinkpheral-os
+          ref: ${{ needs.release.outputs.tag }}
+          path: perinkpheral-os
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: make -C perinkpheral-os/tools/simulator universal
+      - uses: actions/upload-artifact@v4
+        with:
+          name: simulators-macos
+          path: perinkpheral-os/tools/simulator/build/macos/perinkpheral-sim
+
+  commit:
+    name: Record and release
+    needs: [release, linux, macos]
+    runs-on: [self-hosted, perinkpheral]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - uses: actions/checkout@v5
+        with:
+          repository: Perinkpheral/perinkpheral-os
+          ref: ${{ needs.release.outputs.tag }}
+          path: perinkpheral-os
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: true
+      - uses: actions/download-artifact@v4
+        with:
+          path: built
+      - name: The binaries in place
+        run: |
+          resources=src/main/resources/simulator
+          install -m 755 built/simulators-macos/perinkpheral-sim "$resources/macos/perinkpheral-sim"
+          for platform in linux-x86_64 linux-aarch64; do
+            install -m 755 "built/simulators-linux/$platform/perinkpheral-sim" "$resources/$platform/perinkpheral-sim"
+          done
+      - run: ./gradlew --no-daemon -PperinkpheralPath=perinkpheral-os recordSimulatorProvenance
+      - name: Commit when the sources changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          record=src/main/resources/simulator/build.properties
+          before=$(git show "HEAD:$record" | sed -n 's/^source.sha256=//p')
+          after=$(sed -n 's/^source.sha256=//p' "$record")
+          if [ "$before" = "$after" ]; then
+            echo "The simulator's sources in $TAG are those recorded: nothing to release." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/main/resources/simulator
+          git commit -m "Simulators: built from perinkpheral-os $TAG"
+          git push origin HEAD:main
+          # A push made with this token starts no workflow; a dispatch does.
+          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref main
+          echo "Committed and released from perinkpheral-os $TAG" >> "$GITHUB_STEP_SUMMARY"

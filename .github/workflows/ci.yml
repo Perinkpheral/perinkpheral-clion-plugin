@@ -1,7 +1,9 @@
-# Every push and pull request: the plugin built, tested and checked against the core of the
-# perinkpheral repository's main, its archive kept as the run's artifact.
+# Every push and pull request: the plugin built, tested and checked against the latest release of
+# perinkpheral-os - the firmware its simulators are built from (simulators.yml) - its archive kept
+# as the run's artifact.
 #
-# Every push to main is a release, once that passes: the next version - pluginVersion of
+# Every push to main is a release, once that passes, and so is a run started on main by hand or by
+# simulators.yml: the next version - pluginVersion of
 # gradle.properties, or the last release's with its patch one up, whichever is greater - with
 # the plugin's archive, its notes the commits since the release before. A push elsewhere
 # builds the same as <version>-<commit>.
@@ -49,10 +51,15 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+      - name: The firmware release
+        id: firmware
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "tag=$(gh release view --repo Perinkpheral/perinkpheral-os --json tagName -q .tagName)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v5
         with:
           repository: Perinkpheral/perinkpheral-os
-          ref: main
+          ref: ${{ steps.firmware.outputs.tag }}
           path: perinkpheral-os
       - uses: actions/setup-java@v5
         with:
@@ -73,7 +80,8 @@ jobs:
           fi
           build="$next-${GITHUB_SHA::7}"
           release=false
-          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+          if { [ "$GITHUB_EVENT_NAME" = push ] || [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; } &&
+            [ "$GITHUB_REF" = refs/heads/main ]; then
             build=$next
             release=true
           fi
