@@ -1,7 +1,7 @@
 # The simulators the plugin carries, built from a perinkpheral-os release. perinkpheral-os starts
 # this after each of its releases with the release's tag; by hand, an empty tag takes the latest.
-# Linux is built static with zig on the project's runners, macOS universal on GitHub's macOS
-# runner. When the simulator's sources differ from those recorded in build.properties, the new
+# All three are cross-built with zig on the project's runners: Linux static, macOS as two thin
+# slices that .github/scripts/universal.py joins, there being no lipo and no macOS runner. When the simulator's sources differ from those recorded in build.properties, the new
 # binaries and their record are committed to main and CI is started there, which releases the
 # plugin. Unchanged sources change nothing.
 
@@ -43,11 +43,14 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Simulators from perinkpheral-os $tag" >> "$GITHUB_STEP_SUMMARY"
 
-  linux:
-    name: Linux simulators
+  build:
+    name: The simulators
     needs: release
     runs-on: [self-hosted, perinkpheral]
     steps:
+      - uses: actions/checkout@v5
+        with:
+          path: plugin
       - uses: actions/checkout@v5
         with:
           repository: Perinkpheral/perinkpheral-os
@@ -65,36 +68,26 @@ jobs:
           tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP/zig" --strip-components=1
           echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
       - run: make -C perinkpheral-os/tools/simulator linux-x86_64 linux-aarch64
+      - name: macOS
+        working-directory: perinkpheral-os/tools/simulator
+        run: |
+          for arch in aarch64 x86_64; do
+            make BUILD="build/macos-$arch" OPT=-O2 CC="zig cc -target $arch-macos"
+          done
+          mkdir -p build/macos
+          python3 "$GITHUB_WORKSPACE/plugin/.github/scripts/universal.py" build/macos/perinkpheral-sim \
+            build/macos-aarch64/perinkpheral-sim build/macos-x86_64/perinkpheral-sim
       - uses: actions/upload-artifact@v4
         with:
-          name: simulators-linux
+          name: simulators
           path: |
             perinkpheral-os/tools/simulator/build/linux-x86_64/perinkpheral-sim
             perinkpheral-os/tools/simulator/build/linux-aarch64/perinkpheral-sim
-
-  macos:
-    name: macOS simulator
-    needs: release
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          repository: Perinkpheral/perinkpheral-os
-          ref: ${{ needs.release.outputs.tag }}
-          path: perinkpheral-os
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 21
-      - run: make -C perinkpheral-os/tools/simulator universal
-      - uses: actions/upload-artifact@v4
-        with:
-          name: simulators-macos
-          path: perinkpheral-os/tools/simulator/build/macos/perinkpheral-sim
+            perinkpheral-os/tools/simulator/build/macos/perinkpheral-sim
 
   commit:
     name: Record and release
-    needs: [release, linux, macos]
+    needs: [release, build]
     runs-on: [self-hosted, perinkpheral]
     steps:
       - uses: actions/checkout@v5
@@ -118,9 +111,8 @@ jobs:
       - name: The binaries in place
         run: |
           resources=src/main/resources/simulator
-          install -m 755 built/simulators-macos/perinkpheral-sim "$resources/macos/perinkpheral-sim"
-          for platform in linux-x86_64 linux-aarch64; do
-            install -m 755 "built/simulators-linux/$platform/perinkpheral-sim" "$resources/$platform/perinkpheral-sim"
+          for platform in macos linux-x86_64 linux-aarch64; do
+            install -m 755 "built/simulators/$platform/perinkpheral-sim" "$resources/$platform/perinkpheral-sim"
           done
       - run: ./gradlew --no-daemon -PperinkpheralPath=perinkpheral-os recordSimulatorProvenance
       - name: Commit when the sources changed
