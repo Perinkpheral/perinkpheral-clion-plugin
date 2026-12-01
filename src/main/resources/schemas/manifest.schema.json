@@ -1,0 +1,212 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "perINKpheral application manifest",
+  "type": "object",
+  "required": ["name", "title", "author", "version", "abi"],
+  "definitions": {
+    "responseFormat": {
+      "type": "string",
+      "enum": ["json", "xml", "raw"]
+    },
+    "emptyPick": {
+      "properties": { "pick": { "maxItems": 0 } }
+    },
+    "settingKey": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 15,
+      "pattern": "^[!-~]+$"
+    }
+  },
+  "properties": {
+    "name": {
+      "description": "Folder name and catalog key; the store namespace is a.<name>. 1-13 characters from a-z, 0-9, '-', '_'.",
+      "type": "string",
+      "pattern": "^[a-z0-9_-]{1,13}$"
+    },
+    "title": {
+      "description": "Menu title. 23 characters at most.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 23
+    },
+    "author": {
+      "description": "Application author, required for new applications and publication. Up to 63 UTF-8 bytes, without ASCII control characters or leading/trailing spaces. Perinkpheral is reserved for official applications.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 63,
+      "pattern": "^(?! )[^\\u0000-\\u001f\\u007f]*[^ \\u0000-\\u001f\\u007f]$"
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 15
+    },
+    "abi": {
+      "description": "Perinkpheral OS API version the application is built for.",
+      "const": 3
+    },
+    "format": {
+      "description": "Default response format for scheduled polls and requests from code. An explicit format ignores Content-Type. When omitted, Content-Type selects JSON or XML, with other responses delivered as raw bytes.",
+      "allOf": [{ "$ref": "#/definitions/responseFormat" }]
+    },
+    "firmware": {
+      "description": "Minimum firmware version, computed from the ABI floor, imported calls, exported handlers, recognized manifest features and any higher explicit minimum.",
+      "type": "string",
+      "pattern": "^[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}$"
+    },
+    "fullscreen": {
+      "description": "true: 400x300 without the Perinkpheral OS header. false: 400x260 under the header.",
+      "type": "boolean",
+      "default": false
+    },
+    "system": {
+      "description": "Request for the system API (sys_* calls).",
+      "type": "boolean",
+      "default": false
+    },
+    "icon": {
+      "description": "11 rows of 11 characters: '#' ink, '.' paper.",
+      "type": "array",
+      "minItems": 11,
+      "maxItems": 11,
+      "items": { "type": "string", "pattern": "^[#.]{11}$" }
+    },
+    "polls": {
+      "description": "Requests Perinkpheral OS repeats. The application receives each by its index.",
+      "type": "array",
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "required": ["url", "every"],
+        "if": {
+          "required": ["format"],
+          "properties": { "format": { "enum": ["xml", "raw"] } }
+        },
+        "then": { "$ref": "#/definitions/emptyPick" },
+        "properties": {
+          "url": {
+            "description": "http(s) address. {{key}} is replaced by the stored setting. A url setting may supply the server prefix. A link setting must supply the entire URL.",
+            "type": "string",
+            "maxLength": 511,
+            "pattern": "^(https?://|\\{\\{)"
+          },
+          "every": {
+            "description": "Seconds, 10 to 86400, or \"{{key}}\" of a setting that holds the interval (\"15 min\", \"1 h\").",
+            "oneOf": [
+              { "type": "integer", "minimum": 10, "maximum": 86400 },
+              { "type": "string", "pattern": "^\\{\\{[!-~]{1,15}\\}\\}$" }
+            ]
+          },
+          "headers": {
+            "type": "object",
+            "maxProperties": 4,
+            "propertyNames": { "maxLength": 31 },
+            "additionalProperties": { "type": "string", "maxLength": 255 }
+          },
+          "format": {
+            "description": "Response format for this poll. Overrides the application default and ignores the response Content-Type.",
+            "allOf": [{ "$ref": "#/definitions/responseFormat" }]
+          },
+          "pick": {
+            "description": "JSON paths Perinkpheral OS extracts, delivered through app_on_picked(). \"[*]\" once in a path: every element of an array, read with answer_count() and answer_element().",
+            "type": "array",
+            "maxItems": 16,
+            "items": { "type": "string", "minLength": 1, "maxLength": 63 }
+          },
+          "each": {
+            "description": "Key of a list setting: one request for every item, {{key}} being the item; answer_item() says which.",
+            "$ref": "#/definitions/settingKey"
+          },
+          "prefix": {
+            "description": "With each: the poll takes only the items that begin with it, {{key}} being the item without it. A poll of the list without a prefix takes the items no other poll claims: one list, several sources (AAPL, MOEX:SBER).",
+            "type": "string",
+            "pattern": "^[!-~]{1,15}$"
+          }
+        }
+      }
+    },
+    "hosts": {
+      "description": "Hosts http_send() may address. \"{{key}}\" names a url or link setting.",
+      "type": "array",
+      "maxItems": 4,
+      "items": { "type": "string", "minLength": 1, "maxLength": 63 }
+    },
+    "settings": {
+      "description": "Fields of the settings form on the device page. Values are read with kv_get() by key.",
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "required": ["key", "type", "title"],
+        "properties": {
+          "key": { "$ref": "#/definitions/settingKey" },
+          "type": {
+            "enum": ["text", "secret", "number", "choice", "toggle", "place", "url", "link", "list"]
+          },
+          "title": { "type": "string", "minLength": 1, "maxLength": 31 },
+          "help": { "type": "string", "maxLength": 95 },
+          "default": {
+            "description": "What the setting reads as while nothing is stored. A list's is a list of items.",
+            "oneOf": [
+              { "type": "string", "minLength": 1, "maxLength": 255 },
+              { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1, "maxLength": 63, "pattern": "^[ -~]+$" } }
+            ]
+          },
+          "options": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "items": { "type": "string", "minLength": 1, "maxLength": 23 }
+          },
+          "latitude": { "$ref": "#/definitions/settingKey" },
+          "longitude": { "$ref": "#/definitions/settingKey" }
+        },
+        "allOf": [
+          {
+            "if": { "properties": { "type": { "const": "choice" } } },
+            "then": { "required": ["options"] },
+            "else": { "not": { "required": ["options"] } }
+          },
+          {
+            "if": { "properties": { "type": { "const": "place" } } },
+            "then": { "required": ["latitude", "longitude"] }
+          }
+        ]
+      }
+    },
+    "intents": {
+      "description": "Events delivered through app_on_intent().",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "enum": ["time_changed", "network_up", "started"] }
+    },
+    "companion": {
+      "description": "Address of the companion page.",
+      "type": "string",
+      "pattern": "^https://"
+    },
+    "certificates": {
+      "description": "Certificate authorities trusted for this application's own requests, beside the browsers' set: files of its files/ folder, each a root in PEM or DER, up to 4 KB. The web page names them before installation.",
+      "type": "array",
+      "maxItems": 2,
+      "items": { "type": "string", "pattern": "^[a-z0-9_-][a-z0-9._-]{0,22}$" }
+    }
+  },
+  "if": {
+    "required": ["format"],
+    "properties": { "format": { "enum": ["xml", "raw"] } }
+  },
+  "then": {
+    "properties": {
+      "polls": {
+        "items": {
+          "anyOf": [
+            { "required": ["format"] },
+            { "$ref": "#/definitions/emptyPick" }
+          ]
+        }
+      }
+    }
+  }
+}

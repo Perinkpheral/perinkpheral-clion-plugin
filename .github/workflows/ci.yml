@@ -1,0 +1,100 @@
+# Every push and pull request: the plugin built, tested and checked against the core of the
+# perinkpheral repository's main, its archive kept as the run's artifact.
+#
+# Every push to main is a release, once that passes: the next version - pluginVersion of
+# gradle.properties, or the last release's with its patch one up, whichever is greater - with
+# the plugin's archive, its notes the commits since the release before. A push elsewhere
+# builds the same as <version>-<commit>.
+
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  lint:
+    runs-on: [self-hosted, perinkpheral]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pre-commit
+            ~/.cache/perinkpheral
+          key: pre-commit-${{ hashFiles('.pre-commit-config.yaml', 'tools/lint/ktlint') }}
+      - run: python -m pip install pre-commit==4.7.0
+      - name: The commit hooks on every file
+        run: pre-commit run --all-files --show-diff-on-failure
+
+  build:
+    needs: lint
+    runs-on: [self-hosted, perinkpheral]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@v5
+        with:
+          repository: Perinkpheral/perinkpheral-os
+          ref: main
+          path: perinkpheral-os
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: true
+      - name: Version
+        id: version
+        run: |
+          base=$(sed -n 's/^pluginVersion *= *//p' gradle.properties | tr -d '[:space:]')
+          last=$(git tag -l 'v[0-9]*' --sort=-v:refname | head -1 | sed 's/^v//')
+          next=$base
+          if [ -n "$last" ]; then
+            IFS=. read -r major minor patch <<< "$last"
+            next=$(printf '%s\n%s\n' "$base" "$major.$minor.$((patch + 1))" | sort -V | tail -1)
+          fi
+          build="$next-${GITHUB_SHA::7}"
+          release=false
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            build=$next
+            release=true
+          fi
+          echo "next=$next" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "last=$last" >> "$GITHUB_OUTPUT"
+      - name: Build and test
+        run: ./gradlew --no-daemon -PperinkpheralPath=perinkpheral-os -PpluginVersion=${{ steps.version.outputs.build }} buildPlugin test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: perinkpheral-clion-plugin
+          path: build/distributions/*.zip
+      - name: Release
+        if: steps.version.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.next }}
+          LAST: ${{ steps.version.outputs.last }}
+        run: |
+          git log --no-merges --format='- %s' ${LAST:+v$LAST..}HEAD > notes.md
+          printf '\nInstall it with Settings, Plugins, Install Plugin from Disk.\n' >> notes.md
+          gh release create "v$VERSION" build/distributions/*.zip --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "$VERSION" --notes-file notes.md
