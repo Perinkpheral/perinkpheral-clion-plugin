@@ -71,8 +71,8 @@ records the hashes of their inputs and of each binary.
 - Firmware commits that do not touch the inputs need no rebuild.
 
 After each release perinkpheral-os starts `.github/workflows/simulators.yml` here with
-the release's tag. It builds Linux on the project's runners and macOS on GitHub's macOS
-runner, records the provenance and, when the inputs changed, commits to `main` and starts
+the release's tag. It cross-builds all three with zig on the project's runners - macOS as
+two thin slices that `.github/scripts/universal.py` joins - records the provenance and, when the inputs changed, commits to `main` and starts
 CI there, which releases the plugin. It can be started by hand; an empty tag takes the
 latest release.
 
